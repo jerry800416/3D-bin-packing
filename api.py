@@ -1,6 +1,6 @@
 
 import os, flask, json, random
-from py3dbp import Packer, Bin, Item
+from py3dbp import Packer, Bin, Item, __version__
 from flask_cors import cross_origin
 
 # init flask
@@ -16,15 +16,13 @@ with open(_DATA_PATH, encoding='utf-8') as f:
 @cross_origin()
 def hello():
 
-    hello_world = '''
-    welcome to 3D packing prob API_1.1 <br>
+    hello_world = f'''
+    welcome to 3D packing prob API_{__version__} <br>
     <br>
     <br>
-    update 1.1  : <br>
+    update {__version__}  : <br>
 
-    Added stability rule : <br>
-    1. Define a support ratio, if the ratio below the support surface does not exceed this ratio, compare the second rule.<br>
-    2. If there is no support under any vertices of the bottom of the item, then fit = False.<br>
+    Added stability rule, decimal support, stackable, obstacles, cumulative loadbear, assigned_bin, and findSmallestBin.<br>
 
 
     '''
@@ -77,6 +75,7 @@ def mkResultAPI():
                     support_surface_ratio=q.get('support_surface_ratio', 0.75),
                     binding=binding,
                     number_of_decimals=q.get('number_of_decimals', 0),
+                    check_loadbear=q.get('check_loadbear', False),
                 )
                 box = packer.bins[0]
                 # make box dict
@@ -178,6 +177,7 @@ def getBoxAndItem(data):
                 updown=bool(i['updown']),
                 color=randColor(i['color']),
                 stackable=bool(i.get('stackable', True)),
+                assigned_bin=i.get('assigned_bin', None),
             ))
     binding_data = data.get('binding', [])
     binding = []

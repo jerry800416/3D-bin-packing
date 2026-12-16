@@ -190,18 +190,21 @@ color | Integer  |物品顯示顏色 |1:紅2:黃3:藍4:綠5:紫6:棕7:橙
 |name| String  |貨櫃名稱 | 貨櫃顯示名稱(唯一值)  |
 |WHD | Array(int)  |貨櫃長寬高 | 貨櫃長寬高  |
 |weight |  Integer  |該貨櫃最大可承受重量 |單位為KG|
-|openTop | Array  |該貨櫃支持的開門型態 |1代表一般側開，2代表頂開 |
-|coner | int  |角件邊長大小 |0代表無角件，1開始有角件，單位為公分 |
+|openTop | Array  |該貨櫃支持的開門型態 |1代表一般側開，2代表頂開（預設 `[1]`） |
+|corner (或 coner) | int  |角件邊長大小 |0代表無角件，1開始有角件，單位為公分（同時支援 `corner` 與舊拼法 `coner`） |
 |**item** | **Object**  |**物品信息** |**name,count,updown,type,level,loadbear,weight,color** |
 |name | String  |貨物名稱 | 貨物顯示名稱(唯一值)  |
 |count | Integer  |該貨物數量 |單位為個 |
 |updown | Integer  |該貨物是否可以倒放 |0: false，1 : true |
-|type| Integer  |該物品型態 |1:立方體, 2: 圓柱體  |
-|level | Integer  | 該物品是否必須裝箱 | 0: false，1 : true |
+|type| Integer/String  |該物品型態 |1 (`"cube"`): 立方體, 2 (`"cylinder"`): 圓柱體  |
+|level | Integer  | 裝箱優先順序 | 數值越小越優先裝箱 |
 |loadbear | Integer  | 該物品承受重量 | 單位為公斤 |
 |weight | Integer  | 該物品重量 | 單位為公斤 |
 |color | Integer  |物品顯示顏色 |1:紅2:黃3:藍4:綠5:紫6:棕7:橙 |
-|**binding** | **Array**  |**物品綁定數量** |**array** |
+|stackable | Bool |是否允許上方堆疊物品 |選填，預設 `true`；設為 `false` 可禁止上方堆疊 |
+|assigned_bin | String |指定裝入的貨櫃名稱 |選填，預設 `null` |
+|**binding** | **Array**  |**物品綁定數量** |選填 `array`，預設 `[]` |
+|**pack 控制參數** | **Root Keys** | **選填頂層控制參數** |`bigger_first` (`true`), `distribute_items` (`false`), `fix_point` (`true`), `check_stable` (`true`), `check_loadbear` (`false`), `support_surface_ratio` (`0.75`), `number_of_decimals` (`0`) |
 
 **出參實例**
 ```
@@ -344,7 +347,8 @@ color | Integer  |物品顯示顏色 |1:紅2:黃3:藍4:綠5:紫6:棕7:橙
 |WHD | Array  |物品長寬高 | 第一位代表長(width),第二位代表寬(height),第三位代表高(depth)  |
 |color | string  |該物品顏色 |以16進位色碼表示 |
 |partNumber | string  |該物品PN碼 | |
-|position | Array  |該物品起始位置 |第一位代表x,第二位代表y,第三位代表x |
+|position | Array  |該物品中心座標 |第一位代表x,第二位代表y,第三位代表z（浮點中心點；`unfitItem` 為 `[0.0, 0.0, 0.0]`） |
+|originPosition | Array |該物品左下前角原點座標 |與 Python 範例一致之 `[x, y, z]` 起始座標（`unfitItem` 為 `[0.0, 0.0, 0.0]`） |
 |rotationType | int  | 該物品的旋轉型態 | 共六個姿態以0-5表示 |
 |name | string  | 該物品類型名稱 |  |
 |type | string  | 該物品是立方體還是圓柱體 |cube 代表方，cylinder代表圓柱體  |

@@ -1,11 +1,13 @@
 import json
 import os
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from py3dbp import Bin, Item, Packer
+from py3dbp import Bin, Item, Packer, Painter, PutType, __version__
 from py3dbp.auxiliary_methods import intersect
 from py3dbp.constants import PutType
 import api as packing_api
@@ -375,6 +377,142 @@ class TestPy3dbp(unittest.TestCase):
         bad_resp = client.post('/calPacking', data='__import__("os")', content_type='application/json')
         self.assertEqual(bad_resp.status_code, 200)
         self.assertFalse(bad_resp.get_json()['Success'])
+
+    def test_duplicate_partno_safe_removal_across_bins(self):
+        packer = Packer()
+        packer.addBin(Bin('B1', (10, 10, 10), 100))
+        packer.addBin(Bin('B2', (10, 10, 10), 100))
+        # Both items intentionally share identical partno='dup-box'
+        packer.addItem(Item('dup-box', 'box', 'cube', (10, 10, 10), 5, 1, 100, True, 'red'))
+        packer.addItem(Item('dup-box', 'box', 'cube', (10, 10, 10), 5, 1, 100, True, 'blue'))
+        packer.pack(bigger_first=True, distribute_items=True, fix_point=True, check_stable=True)
+        self.assertEqual(len(packer.bins[0].items), 1)
+        self.assertEqual(len(packer.bins[1].items), 1)
+        self.assertEqual(len(packer.unfit_items), 0)
+
+    def test_assigned_bin_pinning(self):
+        packer = Packer()
+        b1 = Bin('Bin-A', (20, 20, 20), 100)
+        b2 = Bin('Bin-B', (10, 10, 10), 100)
+        packer.addBin(b1)
+        packer.addBin(b2)
+        packer.addItem(Item('pinned', 'special', 'cube', (5, 5, 5), 5, 1, 100, True, 'red', assigned_bin='Bin-B'))
+        packer.addItem(Item('free', 'normal', 'cube', (5, 5, 5), 5, 1, 100, True, 'blue'))
+        packer.pack(bigger_first=True, distribute_items=True, fix_point=True, check_stable=True)
+        # Bin-A is larger (packed first) so it gets 'free', while 'pinned' goes only to Bin-B
+        self.assertEqual([it.partno for it in b1.items], ['free'])
+        self.assertEqual([it.partno for it in b2.items], ['pinned'])
+        self.assertEqual(len(packer.unfit_items), 0)
+
+    def test_cumulative_loadbear(self):
+        # 1) Single-stack overload rejected when check_loadbear=True, allowed when False
+        for enforce in (False, True):
+            p = Packer()
+            p.addBin(Bin('stack', (10, 10, 30), 1000))
+            p.addItem(Item('base', 'b', 'cube', (10, 10, 10), weight=10, level=1, loadbear=15, updown=False, color='red'))
+            p.addItem(Item('mid', 'm', 'cube', (10, 10, 10), weight=10, level=2, loadbear=15, updown=False, color='blue'))
+            p.addItem(Item('top', 't', 'cube', (10, 10, 10), weight=10, level=3, loadbear=15, updown=False, color='green'))
+            p.pack(bigger_first=True, distribute_items=False, fix_point=True, check_stable=True, check_loadbear=enforce)
+            if enforce:
+                # 'base' can hold 10 ('mid'), not 20 ('mid'+'top')
+                self.assertEqual([it.partno for it in p.bins[0].items], ['base', 'mid'])
+                self.assertEqual([it.partno for it in p.bins[0].unfitted_items], ['top'])
+            else:
+                self.assertEqual(len(p.bins[0].items), 3)
+
+        # 2) Within-limit stack accepted
+        p_ok = Packer()
+        p_ok.addBin(Bin('stack-ok', (10, 10, 30), 1000))
+        p_ok.addItem(Item('base', 'b', 'cube', (10, 10, 10), weight=10, level=1, loadbear=20, updown=False, color='red'))
+        p_ok.addItem(Item('mid', 'm', 'cube', (10, 10, 10), weight=10, level=2, loadbear=10, updown=False, color='blue'))
+        p_ok.addItem(Item('top', 't', 'cube', (10, 10, 10), weight=10, level=3, loadbear=5, updown=False, color='green'))
+        p_ok.pack(bigger_first=True, distribute_items=False, fix_point=True, check_stable=True, check_loadbear=True)
+        self.assertEqual(len(p_ok.bins[0].items), 3)
+
+        # 3) Split support across two base items + diamond DAG (no double counting)
+        p_dag = Packer()
+        p_dag.addBin(Bin('dag', (20, 10, 30), 1000))
+        p_dag.addItem(Item('left', 'l', 'cube', (10, 10, 10), weight=10, level=1, loadbear=12, updown=False, color='red'))
+        p_dag.addItem(Item('right', 'r', 'cube', (10, 10, 10), weight=10, level=1, loadbear=12, updown=False, color='blue'))
+        # Bridge rests equally on left (10x10) and right (10x10): each carries 6kg
+        p_dag.addItem(Item('bridge', 'br', 'cube', (20, 10, 10), weight=12, level=2, loadbear=10, updown=False, color='green'))
+        # Cap (10kg) sits on bridge: total load on bridge=10 (<=10), left=(12+10)/2=11 (<=12), right=11 (<=12)
+        p_dag.addItem(Item('cap', 'c', 'cube', (10, 10, 10), weight=10, level=3, loadbear=5, updown=False, color='yellow'))
+        p_dag.pack(bigger_first=True, distribute_items=False, fix_point=True, check_stable=True, check_loadbear=True)
+        self.assertEqual(len(p_dag.bins[0].items), 4)
+        self.assertValidBinPacking(p_dag.bins[0])
+
+    def test_atomic_binding_union_find_and_rollback(self):
+        # Overlapping groups ('a','b') and ('b','c') merge into ('a','b','c')
+        p_merge = Packer()
+        p_merge.addBin(Bin('bin', (20, 10, 10), 1000))
+        # Fits 1 set of (a,b,c) (3 items x 5x10x10 = 15x10x10), but NOT 2 sets (30 > 20)
+        for idx in range(2):
+            p_merge.addItem(Item(f'a{idx}', 'a', 'cube', (5, 10, 10), 1, 1, 100, False, 'red'))
+            p_merge.addItem(Item(f'b{idx}', 'b', 'cube', (5, 10, 10), 1, 1, 100, False, 'blue'))
+            p_merge.addItem(Item(f'c{idx}', 'c', 'cube', (5, 10, 10), 1, 1, 100, False, 'green'))
+        p_merge.pack(bigger_first=True, distribute_items=False, binding=[('a', 'b'), ('b', 'c')])
+        fitted_names = sorted(it.name for it in p_merge.bins[0].items)
+        self.assertEqual(fitted_names, ['a', 'b', 'c'])
+        self.assertEqual(len(p_merge.bins[0].unfitted_items), 3)
+        self.assertValidBinPacking(p_merge.bins[0])
+
+        # Tight bin that fits 1 item of a pair but not both -> entire pair rolls back
+        p_roll = Packer()
+        p_roll.addBin(Bin('tiny', (10, 10, 10), 1000))
+        p_roll.addItem(Item('solo', 'solo', 'cube', (5, 10, 10), 1, 1, 100, False, 'gray'))
+        p_roll.addItem(Item('x1', 'x', 'cube', (5, 10, 10), 1, 2, 100, False, 'red'))
+        p_roll.addItem(Item('y1', 'y', 'cube', (5, 10, 10), 1, 2, 100, False, 'blue'))
+        # solo takes half (5x10x10), remaining 5x10x10 only fits x1 OR y1 -> atomic rollback keeps solo only
+        p_roll.pack(bigger_first=True, distribute_items=False, binding=[('x', 'y')])
+        self.assertEqual([it.partno for it in p_roll.bins[0].items], ['solo'])
+        self.assertEqual(sorted(it.partno for it in p_roll.bins[0].unfitted_items), ['x1', 'y1'])
+
+    def test_plotly_painter_optional_dependency_and_output(self):
+        p = Packer()
+        p.addBin(Bin('plot-bin', (10, 10, 10), 100))
+        p.addItem(Item('cube1', 'cube', 'cube', (4, 4, 4), 2, 1, 100, True, 'red'))
+        p.addItem(Item('cyl1', 'cyl', 'cylinder', (4, 4, 4), 2, 1, 100, False, 'blue'))
+        p.pack(bigger_first=True, distribute_items=False)
+        painter = Painter(p.bins[0])
+
+        with patch.dict(sys.modules, {'plotly': None, 'plotly.graph_objects': None}):
+            with self.assertRaises(ImportError) as ctx:
+                painter.plotBoxAndItemsPlotly(title='test')
+            self.assertIn('pip install plotly', str(ctx.exception))
+
+        try:
+            import plotly  # noqa: F401
+        except ImportError:
+            return
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            html_path = os.path.join(tmpdir, 'out.html')
+            fig = painter.plotBoxAndItemsPlotly(title='test-plotly', write_num=True, output_html=html_path)
+            self.assertTrue(os.path.exists(html_path))
+            self.assertGreater(len(fig.data), 2)
+
+    def test_api_check_loadbear_and_assigned_bin(self):
+        client = packing_api.app.test_client()
+        payload = {
+            "check_loadbear": True,
+            "box": [{"name": "BinA", "WHD": [10, 10, 20], "weight": 1000, "openTop": [1], "corner": 0}],
+            "item": [
+                {"name": "base", "WHD": [10, 10, 10], "count": 1, "updown": False, "type": 1, "level": 1, "loadbear": 5, "weight": 10, "color": "1"},
+                {"name": "heavy", "WHD": [10, 10, 10], "count": 1, "updown": False, "type": 1, "level": 2, "loadbear": 5, "weight": 10, "color": "2"},
+                {"name": "other_bin", "WHD": [5, 5, 5], "count": 1, "updown": False, "type": 1, "level": 1, "loadbear": 10, "weight": 1, "color": "3", "assigned_bin": "BinB"},
+            ],
+        }
+        resp = client.post('/calPacking', data=json.dumps(payload), content_type='application/json')
+        body = resp.get_json()
+        self.assertTrue(body['Success'])
+        self.assertEqual([it['name'] for it in body['data']['fitItem']], ['base'])
+        self.assertEqual(sorted(it['name'] for it in body['data']['unfitItem']), ['heavy', 'other_bin'])
+
+    def test_version_and_exports(self):
+        self.assertEqual(__version__, '1.2.0')
+        self.assertEqual(PutType.GENERAL, 1)
+        self.assertEqual(PutType.OPEN_TOP, 2)
 
 
 if __name__ == '__main__':

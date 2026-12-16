@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "py3dbp"
+version = "1.2.0"
+description = "3D Bin Packing library with stability, load-bearing, obstacle, and multi-bin support"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.26.4,<3",
+    "matplotlib>=3.8,<4",
+]
+
+[project.optional-dependencies]
+api = [
+    "Flask>=3.0.3,<4",
+    "Flask-Cors>=5.0.0,<7",
+]
+plotly = [
+    "plotly>=5.24,<8",
+]
+all = [
+    "Flask>=3.0.3,<4",
+    "Flask-Cors>=5.0.0,<7",
+    "plotly>=5.24,<8",
+]
+
+[tool.setuptools.packages.find]
+include = ["py3dbp*"]

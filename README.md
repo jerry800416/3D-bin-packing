@@ -20,6 +20,7 @@
       - [example5](#example5)
       - [example6](#example6)
       - [example7](#example7)
+      - [example8](#example8)
   - [Issue](#issue)
   - [Bug](#bug)
   - [History](#history)
@@ -104,19 +105,42 @@
 16. **Find the smallest bin (`findSmallestBin`) :**
     * `packer.findSmallestBin(...)` Selects the smallest candidate bin (when bins are added) or computes the smallest box dimensions `(W, H, D)` that fit all items.
 
+17. **Cumulative load-bearing check (`check_loadbear`), `assigned_bin`, and atomic `binding` :**
+    * `check_loadbear=True` enforces cumulative top-down weight limits against each supporting item's `loadbear`.
+    * `assigned_bin='Bin1'` pins an `Item` to a specific bin in multi-bin packing.
+    * Overlapping `binding` groups are merged automatically via Union-Find and packed atomically (if any item in a set does not fit, the entire set rolls back).
+
+18. **Optional interactive 3D plotting (`plotBoxAndItemsPlotly`) :**
+    * `painter.plotBoxAndItemsPlotly(...)` renders an interactive Plotly 3D scene (requires optional `plotly` package).
+
 ## How to use
+
+**Installation :**
+```bash
+# Install from requirements.txt
+pip install -r requirements.txt
+
+# Or install as a package (v1.2.0)
+pip install git+https://github.com/jerry800416/3D-bin-packing.git@v1.2.0
+
+# Optional: interactive 3D plotting with Plotly
+pip install plotly
+```
+
+**Import :**
+```python
+from py3dbp import Packer, Bin, Item, Painter, PutType
+```
 
 **Init bin :** 
 ```python
 box1 = Bin(
-    partno='Bin',         # partno / PN of item (unique value)
-    WHD=(589,243,259),    # (width , height , depth)
-    max_weight=28080,     # box can bear the weight
-    corner=15,            # container coner
-    put_type=1            # 1: general, 2: open top
+    partno='Bin',           # partno / PN of bin (unique value)
+    WHD=(589, 243, 259),    # (width, height, depth)
+    max_weight=28080,       # max weight the bin can bear
+    corner=15,              # container corner size (0 to disable)
+    put_type=PutType.GENERAL  # 1: general, 2: open top
 )
-# Optional: reserve a walking path or obstacle inside the bin
-# box1.addObstacle(partno='walkway', WHD=(60, 243, 259), position=(0, 0, 0))
 ```
 
 **Init item :** 
@@ -128,10 +152,11 @@ item1 = Item(
     WHD=(85, 60, 60),  # (width , height , depth)
     weight=10,         # item weight
     level=1,           # priority (Item need to pack)
-    loadbear=100,      # item bearing
-    updown=True,       # item fall down or not
+    loadbear=100,      # max weight this item can support on top
+    updown=True,       # item can be rotated upside down or not
     color='#FFFF37',   # set item color , you also can use color='red' or color='r'
-    stackable=True     # True: other items can stack on top; False: non-stackable
+    stackable=True,    # True: other items can stack on top; False: non-stackable
+    assigned_bin=None  # optional Bin partno (or Bin instance) to restrict placement
 )
 ```
 
@@ -140,7 +165,7 @@ item1 = Item(
 packer = Packer()          # packer init
 ```
 
-**Add bin and items to packer : ~~(Warning : You can only add one bin,but you can add many items.)~~ Now you can add multiple bins/boxes,plz check example7.**
+**Add bin and items to packer :** (Supports single or multiple bins, see `example7.py`.)
 ```python
 packer.addBin(box1)       # adding bins to packer
 packer.addItem(item1)     # adding items to packer
@@ -151,26 +176,27 @@ packer.addItem(item1)     # adding items to packer
 packer.pack(
     bigger_first=True,                 # bigger item first.
     fix_point=True,                    # fix item float problem.
-    binding=[('server','cabint')],     # make a set of items.
+    binding=[('server','cabint')],     # pack items as atomic sets.
     distribute_items=True,             # If multiple bin, to distribute or not.
     check_stable=True,                 # check stability on item.
+    check_loadbear=False,              # enforce cumulative top-down weight <= item.loadbear.
     support_surface_ratio=0.75,        # set support surface ratio.
-    number_of_decimals=0
+    number_of_decimals=0               # set >= 2 when using decimal dimensions (e.g. meters).
 )
-# Or automatically find the smallest bin that fits all items:
-# smallest_bin = packer.findSmallestBin(bigger_first=True, fix_point=True, check_stable=True)
 ```
 
 **Results :**
 ```python
-packer.bins              # get bin of packer
-packer.bins[i].items     # get fitted items in bin
-packer.unfit_items       # get unfitted items 
+packer.bins                    # list of bins in packer
+packer.bins[i].items           # fitted items in bin i
+packer.bins[i].unfitted_items  # items that did not fit into bin i
+packer.bins[i].gravity         # weight distribution (%) across 4 quadrants
+packer.unfit_items             # overall unfitted items across all bins
 ```
 
 **Painting :**
 ```python
-for b in packer.bins :
+for b in packer.bins:
     painter = Painter(b)
     fig = painter.plotBoxAndItems(
         title=b.partno,
@@ -178,7 +204,42 @@ for b in packer.bins :
         write_num=True,    # open/close write part number 
         fontsize=10        # control write_num fontsize
     )
-fig.show() 
+    fig.show()
+```
+
+**Advanced usage (`stackable`, `check_loadbear`, `addObstacle`, `findSmallestBin`, Plotly) :**
+```python
+# 1. Reserve a walking path or fixed obstacle inside a bin before packing
+box1.addObstacle(partno='walkway', WHD=(60, 243, 259), position=(0, 0, 0))
+
+# 2. Prevent stacking on fragile items & enforce cumulative load-bearing
+fragile = Item('fragile-1', 'glass', 'cube', (40, 40, 20), weight=5, level=2, loadbear=0, updown=False, color='red', stackable=False)
+pallet = Item('pallet-1', 'pallet', 'cube', (80, 80, 15), weight=10, level=1, loadbear=50, updown=False, color='brown')
+packer.pack(bigger_first=True, fix_point=True, check_stable=True, check_loadbear=True)
+
+# 3. Auto-find the smallest box (or smallest candidate bin) that fits all items
+smallest_bin = packer.findSmallestBin(bigger_first=True, fix_point=True, check_stable=True)
+
+# 4. Interactive 3D HTML export via Plotly (optional dependency: `pip install plotly`)
+plotly_fig = Painter(box1).plotBoxAndItemsPlotly(
+    title=box1.partno,
+    alpha=0.5,
+    write_num=True,
+    output_html='packing.html'
+)
+```
+
+**Testing, Benchmark & REST API :**
+```bash
+# Run unit tests
+python -m unittest discover -s tests -v
+
+# Run headless feature example & synthetic benchmark
+python example8_features.py
+python benchmark.py --repeats 3
+
+# Start Flask REST API server (http://127.0.0.1:5050)
+python api.py
 ```
 
 ## Example
@@ -253,6 +314,10 @@ fig.show()
 * `distribute_items=True` , put the items into the box in order, if the box is full, the remaining items will continue to be loaded into the next box until all the boxes are full  or all the items are packed.
 * `distribute_items=False`, compare the packaging of all boxes, that is to say, each box packs all items, not the remaining items.
 
+#### example8
+* `example8_features.py` is a headless (no GUI) example demonstrating `stackable=False`, cumulative `check_loadbear=True`, `Bin.addObstacle()`, `assigned_bin`, atomic `binding`, and `Packer.findSmallestBin()`.
+* You can also run `python benchmark.py` to measure packing speed and space utilization across standard synthetic scenarios.
+
 
 ## Issue
 * Optimizing using GA or PSO...
@@ -268,7 +333,9 @@ fig.show()
 * 20230621 Fix issue : there can only creat one bin.
 * 20230628 Modify `Readme.md`.
 * 20230629 Fix issue : can not write anything on cube.
-* 20261217 Fix issues (#8, #11, #14, #18, #19, #35, #36, #37) and add `stackable`, `addObstacle`, and `findSmallestBin`.
+* v1.2.0 (2026-12-17) :
+  * Fix rotation loop early return (#8), empty-bin `gravityCenter` `ZeroDivisionError` (#11, #18), decimal dimensions support (#37), API center-coordinate & JSON parsing (#18, #19), multi-condition sorting clarity (#14), `sortBinding` & `example4.py` (#35), `put_type` docs/examples (#36).
+  * Add `stackable` (#23), `Bin.addObstacle` (#22), `Packer.findSmallestBin` (#29), cumulative `check_loadbear`, `assigned_bin`, safe duplicate `partno` handling, Union-Find atomic `binding` rollback, optional `Painter.plotBoxAndItemsPlotly`, `pyproject.toml`, GitHub Actions CI, `benchmark.py`, `example8_features.py`, and `unittest` suite.
 
 ## Reference
 

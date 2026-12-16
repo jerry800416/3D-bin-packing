@@ -15,7 +15,7 @@ START_POSITION = [0, 0, 0]
 
 class Item:
 
-    def __init__(self, partno,name,typeof, WHD, weight, level, loadbear, updown, color, stackable=True):
+    def __init__(self, partno,name,typeof, WHD, weight, level, loadbear, updown, color, stackable=True, assigned_bin=None):
         ''' '''
         self.partno = partno
         self.name = name
@@ -33,6 +33,7 @@ class Item:
         # Draw item color
         self.color = color
         self.stackable = bool(stackable)
+        self.assigned_bin = assigned_bin
         self.rotation_type = 0
         self.position = list(START_POSITION)
         self.number_of_decimals = DEFAULT_NUMBER_OF_DECIMALS
@@ -105,10 +106,25 @@ class Bin:
         self.number_of_decimals = DEFAULT_NUMBER_OF_DECIMALS
         self.fix_point = False
         self.check_stable = False
+        self.check_loadbear = False
         self.support_surface_ratio = 0
         self.put_type = put_type
         # used to put gravity distribution
         self.gravity = []
+
+
+    def _snapshot(self):
+        '''Capture a rollback snapshot of items, fit_items, and unfitted_items.'''
+        return (
+            copy.deepcopy(self.items),
+            self.fit_items.copy(),
+            copy.deepcopy(self.unfitted_items),
+        )
+
+
+    def _restore(self, snapshot):
+        '''Restore bin state from a snapshot captured by _snapshot().'''
+        self.items, self.fit_items, self.unfitted_items = snapshot
 
 
     def formatNumbers(self, number_of_decimals):
@@ -162,6 +178,48 @@ class Bin:
                     return False
                 if not item.stackable and ez >= z + d - eps:
                     return False
+        return True
+
+
+    def _checkLoadbear(self, candidate_item):
+        '''Verify cumulative top-down weight supported by each item does not exceed its loadbear.'''
+        eps = 1e-9
+        all_items = self.items + [candidate_item]
+        n = len(all_items)
+        tops = [float(it.position[2]) + float(it.getDimension()[2]) for it in all_items]
+        order = sorted(range(n), key=lambda idx: tops[idx], reverse=True)
+        load_on = [0.0] * n
+
+        for idx in order:
+            u = all_items[idx]
+            ux, uy, uz = [float(v) for v in u.position]
+            uw, uh, _ = [float(v) for v in u.getDimension()]
+            total_down = float(u.weight) + load_on[idx]
+            if uz <= eps or total_down <= eps:
+                continue
+
+            supporters = []
+            for v_idx in range(n):
+                if v_idx == idx or abs(uz - tops[v_idx]) > eps:
+                    continue
+                v = all_items[v_idx]
+                vx, vy, _ = [float(val) for val in v.position]
+                vw, vh, _ = [float(val) for val in v.getDimension()]
+                ox = min(ux + uw, vx + vw) - max(ux, vx)
+                oy = min(uy + uh, vy + vh) - max(uy, vy)
+                if ox > eps and oy > eps:
+                    supporters.append((v_idx, ox * oy))
+
+            total_area = sum(area for _, area in supporters)
+            if total_area > eps:
+                for v_idx, area in supporters:
+                    load_on[v_idx] += total_down * (area / total_area)
+
+        for idx, it in enumerate(all_items):
+            if it.name in ('corner', 'obstacle'):
+                continue
+            if load_on[idx] > float(it.loadbear) + eps:
+                return False
         return True
 
 
@@ -225,6 +283,10 @@ class Bin:
                 [x, y, z] = [float(candidate_pos[0]), float(candidate_pos[1]), float(candidate_pos[2])]
 
             if not self._checkStackable(item, x, y, z, float(w), float(h), float(d)):
+                item.position = pivot
+                continue
+
+            if self.check_loadbear and not self._checkLoadbear(item):
                 item.position = pivot
                 continue
 
@@ -428,6 +490,10 @@ class Packer:
         self.unfit_items = []
         self.total_items = 0
         self.binding = []
+        self._unbound_front = []
+        self._binding_sets = []
+        self._unbound_back = []
+        self._binding_excess = []
         # self.apex = []
 
 
@@ -443,11 +509,17 @@ class Packer:
         return self.items.append(item)
 
 
-    def pack2Bin(self, bin, item,fix_point,check_stable,support_surface_ratio):
+    def _canAssignToBin(self, item, bin):
+        '''Return True if item has no bin restriction or matches the given bin.'''
+        return item.assigned_bin is None or item.assigned_bin == bin.partno or item.assigned_bin is bin
+
+
+    def pack2Bin(self, bin, item,fix_point,check_stable,support_surface_ratio, check_loadbear=False):
         ''' pack item to bin '''
         fitted = False
         bin.fix_point = fix_point
         bin.check_stable = check_stable
+        bin.check_loadbear = check_loadbear
         bin.support_surface_ratio = support_surface_ratio
         item.position = [set2Decimal(0, bin.number_of_decimals)] * 3
         item.rotation_type = 0
@@ -466,10 +538,11 @@ class Packer:
                 response = bin.putItem(item, item.position)
                 if not response:
                     bin.unfitted_items.append(item)
-                return
+                    return False
+                return True
 
         if bin.putItem(item, list(item.position)):
-            return
+            return True
 
         for axis in range(0, 3):
             items_in_bin = bin.items
@@ -490,19 +563,61 @@ class Packer:
                 break
         if not fitted:
             bin.unfitted_items.append(item)
+            return False
+        return True
 
 
-    def sortBinding(self,bin=None):
-        ''' sorted by binding '''
-        if not self.binding:
-            return
-
-        if all(isinstance(entry, str) for entry in self.binding):
-            groups = [tuple(self.binding)]
+    def _mergeBindingGroups(self, binding):
+        '''Merge overlapping binding groups via Union-Find while preserving first-seen order.'''
+        if not binding:
+            return []
+        if all(isinstance(entry, str) for entry in binding):
+            raw_groups = [tuple(binding)]
         else:
-            groups = [tuple(entry) for entry in self.binding if len(entry) > 0]
+            raw_groups = [tuple(entry) for entry in binding if len(entry) > 0]
+        if not raw_groups:
+            return []
 
+        parent = {}
+        order = []
+
+        def _find(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        def _union(a, b):
+            ra, rb = _find(a), _find(b)
+            if ra != rb:
+                parent[rb] = ra
+
+        for group in raw_groups:
+            first = None
+            for name in group:
+                if name not in parent:
+                    parent[name] = name
+                    order.append(name)
+                if first is None:
+                    first = name
+                else:
+                    _union(first, name)
+
+        components = {}
+        for name in order:
+            root = _find(name)
+            components.setdefault(root, []).append(name)
+        return [tuple(names) for names in components.values()]
+
+
+    def sortBinding(self, bin=None, bigger_first=False):
+        ''' sorted by merged binding sets '''
+        groups = self._mergeBindingGroups(self.binding)
         if not groups:
+            self._unbound_front = list(self.items)
+            self._binding_sets = []
+            self._unbound_back = []
+            self._binding_excess = []
             return
 
         bound_names = {name for group in groups for name in group}
@@ -516,28 +631,53 @@ class Packer:
             else:
                 back.append(item)
 
-        sort_bind = []
+        binding_sets = []
         used_ids = set()
         for group in groups:
-            buckets = []
-            for name in group:
-                buckets.append([
-                    item for item in self.items
-                    if item.name == name and id(item) not in used_ids
-                ])
+            buckets = [
+                [item for item in self.items if item.name == name and id(item) not in used_ids]
+                for name in group
+            ]
             min_c = min(len(bucket) for bucket in buckets) if buckets else 0
             for idx in range(min_c):
-                for bucket in buckets:
-                    chosen = bucket[idx]
-                    sort_bind.append(chosen)
+                group_set = [bucket[idx] for bucket in buckets]
+                group_set.sort(
+                    key=lambda item: (
+                        item.level,
+                        -float(item.loadbear),
+                        -float(item.getVolume()) if bigger_first else float(item.getVolume()),
+                    )
+                )
+                binding_sets.append(group_set)
+                for chosen in group_set:
                     used_ids.add(id(chosen))
 
-        for item in self.items:
-            if item.name in bound_names and id(item) not in used_ids:
-                self.unfit_items.append(item)
-
-        self.items = front + sort_bind + back
+        excess = [
+            item for item in self.items
+            if item.name in bound_names and id(item) not in used_ids
+        ]
+        self._unbound_front = front
+        self._binding_sets = binding_sets
+        self._unbound_back = back
+        self._binding_excess = excess
+        self.unfit_items.extend(excess)
+        self.items = front + [it for gs in binding_sets for it in gs] + back
         return
+
+
+    def _packGroup(self, bin, group_items, fix_point, check_stable, support_surface_ratio, check_loadbear=False):
+        '''Atomically pack a binding group into bin; roll back all items in the group on failure.'''
+        if any(not self._canAssignToBin(it, bin) for it in group_items):
+            bin.unfitted_items.extend(group_items)
+            return False
+
+        snap = bin._snapshot()
+        for it in group_items:
+            if not self.pack2Bin(bin, it, fix_point, check_stable, support_surface_ratio, check_loadbear):
+                bin._restore(snap)
+                bin.unfitted_items.extend(group_items)
+                return False
+        return True
 
 
     def putOrder(self):
@@ -615,8 +755,14 @@ class Packer:
         )
 
 
-    def pack(self, bigger_first=False,distribute_items=True,fix_point=True,check_stable=True,support_surface_ratio=0.75,binding=[],number_of_decimals=DEFAULT_NUMBER_OF_DECIMALS):
+    def pack(self, bigger_first=False,distribute_items=True,fix_point=True,check_stable=True,support_surface_ratio=0.75,binding=[],number_of_decimals=DEFAULT_NUMBER_OF_DECIMALS, check_loadbear=False):
         '''pack master func '''
+        self.unfit_items = []
+        self._unbound_front = []
+        self._binding_sets = []
+        self._unbound_back = []
+        self._binding_excess = []
+
         # set decimals
         for bin in self.bins:
             bin.formatNumbers(number_of_decimals)
@@ -631,39 +777,62 @@ class Packer:
         self._sortItems(bigger_first)
         # sorted by binding
         if binding != []:
-            self.sortBinding()
+            self.sortBinding(bigger_first=bigger_first)
 
-        for idx,bin in enumerate(self.bins):
-            # pack item to bin
-            for item in self.items:
-                self.pack2Bin(bin, item, fix_point, check_stable, support_surface_ratio)
+        already_packed_ids = set()
+        for idx, bin in enumerate(self.bins):
+            bin_packed_ids = set()
 
             if binding != []:
-                # resorted
-                self._sortItems(bigger_first)
-                # clear bin
-                bin.clearBin()
-                bin.unfitted_items = list(self.unfit_items)
-                # repacking
+                def _pack_single(it):
+                    if distribute_items and id(it) in already_packed_ids:
+                        return
+                    if not self._canAssignToBin(it, bin):
+                        if not distribute_items:
+                            bin.unfitted_items.append(it)
+                        return
+                    if self.pack2Bin(bin, it, fix_point, check_stable, support_surface_ratio, check_loadbear):
+                        bin_packed_ids.add(id(it))
+
+                for item in self._unbound_front:
+                    _pack_single(item)
+
+                for group_set in self._binding_sets:
+                    if distribute_items and any(id(it) in already_packed_ids for it in group_set):
+                        continue
+                    if self._packGroup(bin, group_set, fix_point, check_stable, support_surface_ratio, check_loadbear):
+                        bin_packed_ids.update(id(it) for it in group_set)
+
+                for item in self._unbound_back:
+                    _pack_single(item)
+
+                if self._binding_excess:
+                    bin.unfitted_items.extend(self._binding_excess)
+            else:
                 for item in self.items:
-                    self.pack2Bin(bin, item,fix_point,check_stable,support_surface_ratio)
-            
-            # Deviation Of Cargo Gravity Center 
+                    if not self._canAssignToBin(item, bin):
+                        if not distribute_items:
+                            bin.unfitted_items.append(item)
+                        continue
+                    if self.pack2Bin(bin, item, fix_point, check_stable, support_surface_ratio, check_loadbear):
+                        bin_packed_ids.add(id(item))
+
+            # Deviation Of Cargo Gravity Center
             self.bins[idx].gravity = self.gravityCenter(bin)
 
-            if distribute_items :
-                for bitem in bin.items:
-                    no = bitem.partno
-                    for item in self.items :
-                        if item.partno == no :
-                            self.items.remove(item)
-                            break
+            if distribute_items:
+                already_packed_ids.update(bin_packed_ids)
+                self.items = [it for it in self.items if id(it) not in bin_packed_ids]
 
         # put order of items
         self.putOrder()
 
-        if self.items != []:
-            self.unfit_items = copy.deepcopy(self.items)
+        if self.items or self._binding_excess:
+            seen_unfit = {id(it) for it in self.unfit_items}
+            for it in self.items:
+                if id(it) not in seen_unfit:
+                    self.unfit_items.append(copy.deepcopy(it))
+                    seen_unfit.add(id(it))
             self.items = []
 
 
@@ -679,6 +848,7 @@ class Packer:
         support_surface_ratio=0.75,
         binding=[],
         number_of_decimals=DEFAULT_NUMBER_OF_DECIMALS,
+        check_loadbear=False,
     ):
         '''Find the smallest bin that fits all items in self.items.'''
         if not self.items:
@@ -706,6 +876,7 @@ class Packer:
                 support_surface_ratio=support_surface_ratio,
                 binding=binding,
                 number_of_decimals=number_of_decimals,
+                check_loadbear=check_loadbear,
             )
             packed = trial_packer.bins[0]
             if len(packed.unfitted_items) == 0 and len(trial_packer.unfit_items) == 0:
@@ -944,4 +1115,158 @@ class Painter:
         ax.set_xlim3d([x_middle - plot_radius, x_middle + plot_radius])
         ax.set_ylim3d([y_middle - plot_radius, y_middle + plot_radius])
         ax.set_zlim3d([z_middle - plot_radius, z_middle + plot_radius])
+
+
+    @staticmethod
+    def _cubeWireframe(x, y, z, dx, dy, dz):
+        xs = [x, x+dx, x+dx, x, x, None, x, x+dx, x+dx, x, x, None,
+              x, x, None, x+dx, x+dx, None, x+dx, x+dx, None, x, x]
+        ys = [y, y, y+dy, y+dy, y, None, y, y, y+dy, y+dy, y, None,
+              y, y, None, y, y, None, y+dy, y+dy, None, y+dy, y+dy]
+        zs = [z, z, z, z, z, None, z+dz, z+dz, z+dz, z+dz, z+dz, None,
+              z, z+dz, None, z, z+dz, None, z, z+dz, None, z, z+dz]
+        return xs, ys, zs
+
+
+    @staticmethod
+    def _cubeMeshData(x, y, z, dx, dy, dz):
+        vx = [x, x+dx, x+dx, x, x, x+dx, x+dx, x]
+        vy = [y, y, y+dy, y+dy, y, y, y+dy, y+dy]
+        vz = [z, z, z, z, z+dz, z+dz, z+dz, z+dz]
+        ti = [7, 0, 0, 0, 4, 4, 6, 6, 4, 0, 3, 2]
+        tj = [3, 4, 1, 2, 5, 6, 5, 2, 0, 1, 6, 3]
+        tk = [0, 7, 2, 3, 6, 7, 1, 1, 5, 5, 7, 6]
+        return vx, vy, vz, ti, tj, tk
+
+
+    @staticmethod
+    def _cylinderMeshData(x, y, z, dx, dy, dz, segments=24):
+        cx = x + dx / 2.0
+        cy = y + dy / 2.0
+        rx = dx / 2.0
+        ry = dy / 2.0
+        angles = np.linspace(0, 2 * np.pi, segments, endpoint=False)
+        cos_a = np.cos(angles)
+        sin_a = np.sin(angles)
+
+        vx = list(cx + rx * cos_a) + list(cx + rx * cos_a) + [cx, cx]
+        vy = list(cy + ry * sin_a) + list(cy + ry * sin_a) + [cy, cy]
+        vz = [z] * segments + [z + dz] * segments + [z, z + dz]
+
+        bot_center = 2 * segments
+        top_center = 2 * segments + 1
+        ti, tj, tk = [], [], []
+        for s in range(segments):
+            s_next = (s + 1) % segments
+            b0, b1 = s, s_next
+            t0, t1 = segments + s, segments + s_next
+            # Side wall
+            ti.extend([b0, b1])
+            tj.extend([b1, t1])
+            tk.extend([t0, t0])
+            # Bottom cap
+            ti.append(bot_center)
+            tj.append(b1)
+            tk.append(b0)
+            # Top cap
+            ti.append(top_center)
+            tj.append(t0)
+            tk.append(t1)
+        return vx, vy, vz, ti, tj, tk
+
+
+    def plotBoxAndItemsPlotly(self, title="", alpha=0.5, write_num=False, output_html=None):
+        '''Render an interactive 3D visualization of the bin and items using Plotly.'''
+        try:
+            import plotly.graph_objects as go
+        except ImportError as exc:
+            raise ImportError(
+                'plotly is required for plotBoxAndItemsPlotly(). Install it with: pip install plotly'
+            ) from exc
+
+        traces = []
+        bx, by, bz = self._cubeWireframe(0.0, 0.0, 0.0, float(self.width), float(self.height), float(self.depth))
+        traces.append(go.Scatter3d(
+            x=bx,
+            y=by,
+            z=bz,
+            mode='lines',
+            line=dict(color='black', width=3),
+            name='Bin',
+            hoverinfo='name',
+        ))
+
+        label_x, label_y, label_z, label_text = [], [], [], []
+        for item in self.items:
+            x, y, z = [float(v) for v in item.position]
+            w, h, d = [float(v) for v in item.getDimension()]
+            hover_text = (
+                f"{item.partno} ({item.name})<br>"
+                f"WHD: {w} x {h} x {d}<br>"
+                f"Pos: ({x}, {y}, {z})<br>"
+                f"Weight: {float(item.weight)}"
+            )
+            if item.typeof == 'cylinder':
+                vx, vy, vz, ti, tj, tk = self._cylinderMeshData(x, y, z, w, h, d)
+            else:
+                vx, vy, vz, ti, tj, tk = self._cubeMeshData(x, y, z, w, h, d)
+
+            traces.append(go.Mesh3d(
+                x=vx,
+                y=vy,
+                z=vz,
+                i=ti,
+                j=tj,
+                k=tk,
+                color=item.color,
+                opacity=alpha,
+                name=str(item.partno),
+                showlegend=True,
+                flatshading=True,
+                hoverinfo='text',
+                text=hover_text,
+            ))
+
+            if item.typeof == 'cube':
+                ex, ey, ez = self._cubeWireframe(x, y, z, w, h, d)
+                traces.append(go.Scatter3d(
+                    x=ex,
+                    y=ey,
+                    z=ez,
+                    mode='lines',
+                    line=dict(color='black', width=1),
+                    showlegend=False,
+                    hoverinfo='skip',
+                ))
+
+            if write_num:
+                label_x.append(x + w / 2.0)
+                label_y.append(y + h / 2.0)
+                label_z.append(z + d / 2.0)
+                label_text.append(str(item.partno))
+
+        if write_num and label_text:
+            traces.append(go.Scatter3d(
+                x=label_x,
+                y=label_y,
+                z=label_z,
+                mode='text',
+                text=label_text,
+                showlegend=False,
+                hoverinfo='skip',
+            ))
+
+        fig = go.Figure(data=traces)
+        fig.update_layout(
+            title=title,
+            scene=dict(
+                aspectmode='data',
+                xaxis_title='Width (X)',
+                yaxis_title='Height (Y)',
+                zaxis_title='Depth (Z)',
+            ),
+        )
+        if output_html:
+            fig.write_html(output_html, include_plotlyjs='cdn')
+        return fig
 
