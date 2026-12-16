@@ -25,6 +25,7 @@
   - [Bug](#bug)
   - [History](#history)
   - [Reference](#reference)
+  - [Acknowledgements](#acknowledgements)
   - [License](#license)
 
 
@@ -344,6 +345,14 @@ fig.show()
 * [Optimizing three-dimensional bin packing through simulation](https://github.com/jerry800416/3dbinpacking/blob/master/reference/OPTIMIZING%20THREE-DIMENSIONAL%20BIN%20PACKING%20THROUGH%20SIMULATION.pdf)
 * https://github.com/enzoruiz/3dbinpacking
 * https://github.com/nmingotti/3dbinpacking
+
+
+## Acknowledgements
+
+Thanks to the community contributors whose ideas, pull requests, and issue reports helped shape `v1.0.0` and `v1.1.0`:
+* **[@FrancescoDoti](https://github.com/FrancescoDoti)** ([PR #28](https://github.com/jerry800416/3D-bin-packing/pull/28)) — Inspired the backwards-compatible `v1.1.0` implementations of cumulative load-bearing (`check_loadbear`), Union-Find atomic `binding`, optional Plotly 3D visualization, GitHub Actions CI, benchmarking, and modernized dependency ranges.
+* **[@Packrift](https://github.com/Packrift)** ([PR #40](https://github.com/jerry800416/3D-bin-packing/pull/40)) — Inspired the headless (no-GUI) CLI example style (`example8_features.py`).
+* **[@wjayee](https://github.com/wjayee)** ([PR #21](https://github.com/jerry800416/3D-bin-packing/pull/21)), **[@aspire5738](https://github.com/aspire5738)**, **[@Maroon1995](https://github.com/Maroon1995)**, **[@Westlife1002](https://github.com/Westlife1002)**, and everyone who reported bugs and suggested features in Issues.
 
 
 ## License
