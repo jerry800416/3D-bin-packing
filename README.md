@@ -120,8 +120,8 @@
 # Install from requirements.txt
 pip install -r requirements.txt
 
-# Or install as a package (v1.2.0)
-pip install git+https://github.com/jerry800416/3D-bin-packing.git@v1.2.0
+# Or install as a package (v1.1.0)
+pip install git+https://github.com/jerry800416/3D-bin-packing.git@v1.1.0
 
 # Optional: interactive 3D plotting with Plotly
 pip install plotly
@@ -333,9 +333,11 @@ fig.show()
 * 20230621 Fix issue : there can only creat one bin.
 * 20230628 Modify `Readme.md`.
 * 20230629 Fix issue : can not write anything on cube.
-* v1.2.0 (2026-12-17) :
-  * Fix rotation loop early return (#8), empty-bin `gravityCenter` `ZeroDivisionError` (#11, #18), decimal dimensions support (#37), API center-coordinate & JSON parsing (#18, #19), multi-condition sorting clarity (#14), `sortBinding` & `example4.py` (#35), `put_type` docs/examples (#36).
-  * Add `stackable` (#23), `Bin.addObstacle` (#22), `Packer.findSmallestBin` (#29), cumulative `check_loadbear`, `assigned_bin`, safe duplicate `partno` handling, Union-Find atomic `binding` rollback, optional `Painter.plotBoxAndItemsPlotly`, `pyproject.toml`, GitHub Actions CI, `benchmark.py`, `example8_features.py`, and `unittest` suite.
+* v1.0.0 (2026-12-17) :
+  * Fix rotation loop early return (#8), empty-bin `gravityCenter` `ZeroDivisionError` (#11, #18), decimal dimensions support (#37), API center-coordinate & JSON parsing (#18, #19), multi-condition sorting clarity (#14), `sortBinding` & `example4.py` (#35), `put_type` docs/examples (#36), and Flask-Cors security bump (#25).
+  * Add `stackable` (#23), `Bin.addObstacle` (#22), `Packer.findSmallestBin` (#29), and initial `unittest` suite.
+* v1.1.0 (2026-12-17) :
+  * Add cumulative `check_loadbear`, `assigned_bin`, safe duplicate `partno` tracking, Union-Find atomic `binding` rollback, optional `Painter.plotBoxAndItemsPlotly`, `pyproject.toml`, modern `requirements.txt`, GitHub Actions CI, `benchmark.py`, `example8_features.py`, and updated `README.md` / `api.md`.
 
 ## Reference
 

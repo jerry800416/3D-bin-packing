@@ -510,7 +510,7 @@ class TestPy3dbp(unittest.TestCase):
         self.assertEqual(sorted(it['name'] for it in body['data']['unfitItem']), ['heavy', 'other_bin'])
 
     def test_version_and_exports(self):
-        self.assertEqual(__version__, '1.2.0')
+        self.assertEqual(__version__, '1.1.0')
         self.assertEqual(PutType.GENERAL, 1)
         self.assertEqual(PutType.OPEN_TOP, 2)
 

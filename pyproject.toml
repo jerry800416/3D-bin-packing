@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "py3dbp"
-version = "1.2.0"
+version = "1.1.0"
 description = "3D Bin Packing library with stability, load-bearing, obstacle, and multi-bin support"
 readme = "README.md"
 license = {text = "MIT"}
