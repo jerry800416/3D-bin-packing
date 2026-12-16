@@ -18,7 +18,7 @@ box = Bin(
     WHD=(589.8,243.8,259.1),
     max_weight=28080,
     corner=15,
-    put_type=0
+    put_type=1
 )
 
 packer.addBin(box)
@@ -92,7 +92,6 @@ packer.pack(
     check_stable=True,
     support_surface_ratio=0.75,
     # binding=[('server','cabint','wash')],
-    # binding=['cabint','wash','server'],
     number_of_decimals=0
 )
 

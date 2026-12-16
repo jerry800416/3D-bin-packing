@@ -11,7 +11,7 @@ This example is used to demonstrate the mixed packing of cube and cylinder.
 # init packing function
 packer = Packer()
 #  init bin
-box = Bin('example1', (5.6875, 10.75, 15.0), 70.0,0,0)
+box = Bin('example1', (5.6875, 10.75, 15.0), 70.0,0,1)
 packer.addBin(box)
 #  add item
 packer.addItem(Item('50g [powder 1]', 'test','cube',(2, 2, 4), 1,1,100,True,'red'))

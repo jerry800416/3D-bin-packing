@@ -17,3 +17,8 @@ class Axis:
 
     ALL = [WIDTH, HEIGHT, DEPTH]
 
+
+class PutType:
+    GENERAL = 1
+    OPEN_TOP = 2
+

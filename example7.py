@@ -13,8 +13,8 @@ If you have multiple boxes, you can change distribute_items to achieve different
 # init packing function
 packer = Packer()
 #  init bin 
-box = Bin('example7-Bin1', (5, 5, 5), 100,0,0)
-box2 = Bin('example7-Bin2', (3, 3, 5), 100,0,0)
+box = Bin('example7-Bin1', (5, 5, 5), 100,0,1)
+box2 = Bin('example7-Bin2', (3, 3, 5), 100,0,1)
 #  add item
 # Item('item partno', (W,H,D), Weight, Packing Priority level, load bear, Upside down or not , 'item color')
 packer.addBin(box)

@@ -10,3 +10,6 @@ setup.py
 venv
 debug.log
 test*
+!tests/
+!tests/**
+**/__pycache__/

@@ -7,6 +7,7 @@ import matplotlib.pyplot as plt
 import mpl_toolkits.mplot3d.art3d as art3d
 from collections import Counter
 import copy
+import math
 DEFAULT_NUMBER_OF_DECIMALS = 0
 START_POSITION = [0, 0, 0]
 
@@ -14,7 +15,7 @@ START_POSITION = [0, 0, 0]
 
 class Item:
 
-    def __init__(self, partno,name,typeof, WHD, weight, level, loadbear, updown, color):
+    def __init__(self, partno,name,typeof, WHD, weight, level, loadbear, updown, color, stackable=True):
         ''' '''
         self.partno = partno
         self.name = name
@@ -31,8 +32,9 @@ class Item:
         self.updown = updown if typeof == 'cube' else False
         # Draw item color
         self.color = color
+        self.stackable = bool(stackable)
         self.rotation_type = 0
-        self.position = START_POSITION
+        self.position = list(START_POSITION)
         self.number_of_decimals = DEFAULT_NUMBER_OF_DECIMALS
 
 
@@ -97,7 +99,8 @@ class Bin:
         self.max_weight = max_weight
         self.corner = corner
         self.items = []
-        self.fit_items = np.array([[0,WHD[0],0,WHD[1],0,0]])
+        self.obstacles = []
+        self.fit_items = np.array([[0, float(WHD[0]), 0, float(WHD[1]), 0, 0]], dtype=float)
         self.unfitted_items = []
         self.number_of_decimals = DEFAULT_NUMBER_OF_DECIMALS
         self.fix_point = False
@@ -115,6 +118,10 @@ class Bin:
         self.depth = set2Decimal(self.depth, number_of_decimals)
         self.max_weight = set2Decimal(self.max_weight, number_of_decimals)
         self.number_of_decimals = number_of_decimals
+        self.fit_items = np.array([[0, float(self.width), 0, float(self.height), 0, 0]], dtype=float)
+        for obs in self.obstacles:
+            obs.formatNumbers(number_of_decimals)
+            obs.position = [set2Decimal(p, number_of_decimals) for p in obs.position]
 
 
     def string(self):
@@ -142,14 +149,29 @@ class Bin:
         return set2Decimal(total_weight, self.number_of_decimals)
 
 
+    def _checkStackable(self, item, x, y, z, w, h, d):
+        '''Check whether placing item at (x, y, z) violates stackable constraints.'''
+        eps = 1e-9
+        for existing in self.items:
+            ex, ey, ez = [float(v) for v in existing.position]
+            ew, eh, ed = [float(v) for v in existing.getDimension()]
+            x_overlap = min(x + w, ex + ew) - max(x, ex) > eps
+            y_overlap = min(y + h, ey + eh) - max(y, ey) > eps
+            if x_overlap and y_overlap:
+                if not existing.stackable and z >= ez + ed - eps:
+                    return False
+                if not item.stackable and ez >= z + d - eps:
+                    return False
+        return True
+
+
     def putItem(self, item, pivot,axis=None):
         ''' put item in bin '''
-        fit = False
         valid_item_position = item.position
         item.position = pivot
         rotate = RotationType.ALL if item.updown == True else RotationType.Notupdown
-        for i in range(0, len(rotate)):
-            item.rotation_type = i
+        for rot in rotate:
+            item.rotation_type = rot
             dimension = item.getDimension()
             # rotatate
             if (
@@ -160,151 +182,203 @@ class Bin:
                 continue
 
             fit = True
-
             for current_item_in_bin in self.items:
                 if intersect(current_item_in_bin, item):
                     fit = False
                     break
 
-            if fit:
-                # cal total weight
-                if self.getTotalWeight() + item.weight > self.max_weight:
-                    fit = False
-                    return fit
-                
-                # fix point float prob
-                if self.fix_point == True :
-                        
-                    [w,h,d] = dimension
-                    [x,y,z] = [float(pivot[0]),float(pivot[1]),float(pivot[2])]
+            if not fit:
+                continue
 
-                    for i in range(3):
-                        # fix height
-                        y = self.checkHeight([x,x+float(w),y,y+float(h),z,z+float(d)])
-                        # fix width
-                        x = self.checkWidth([x,x+float(w),y,y+float(h),z,z+float(d)])
-                        # fix depth
-                        z = self.checkDepth([x,x+float(w),y,y+float(h),z,z+float(d)])
-
-                    # check stability on item 
-                    # rule : 
-                    # 1. Define a support ratio, if the ratio below the support surface does not exceed this ratio, compare the second rule.
-                    # 2. If there is no support under any vertices of the bottom of the item, then fit = False.
-                    if self.check_stable == True :
-                        # Cal the surface area of ​​item.
-                        item_area_lower = int(dimension[0] * dimension[1])
-                        # Cal the surface area of ​​the underlying support.
-                        support_area_upper = 0
-                        for i in self.fit_items:
-                            # Verify that the lower support surface area is greater than the upper support surface area * support_surface_ratio.
-                            if z == i[5]  :
-                                area = len(set([ j for j in range(int(x),int(x+int(w)))]) & set([ j for j in range(int(i[0]),int(i[1]))])) * \
-                                len(set([ j for j in range(int(y),int(y+int(h)))]) & set([ j for j in range(int(i[2]),int(i[3]))]))
-                                support_area_upper += area
-
-                        # If not , get four vertices of the bottom of the item.
-                        if support_area_upper / item_area_lower < self.support_surface_ratio :
-                            four_vertices = [[x,y],[x+float(w),y],[x,y+float(h)],[x+float(w),y+float(h)]]
-                            #  If any vertices is not supported, fit = False.
-                            c = [False,False,False,False]
-                            for i in self.fit_items:
-                                if z == i[5] :
-                                    for jdx,j in enumerate(four_vertices) :
-                                        if (i[0] <= j[0] <= i[1]) and (i[2] <= j[1] <= i[3]) :
-                                            c[jdx] = True
-                            if False in c :
-                                item.position = valid_item_position
-                                fit = False
-                                return fit
-                        
-                    self.fit_items = np.append(self.fit_items,np.array([[x,x+float(w),y,y+float(h),z,z+float(d)]]),axis=0)
-                    item.position = [set2Decimal(x),set2Decimal(y),set2Decimal(z)]
-
-                if fit :
-                    self.items.append(copy.deepcopy(item))
-
-            else :
+            # cal total weight
+            if self.getTotalWeight() + item.weight > self.max_weight:
                 item.position = valid_item_position
+                return False
 
-            return fit
+            [w, h, d] = dimension
+            [x, y, z] = [float(pivot[0]), float(pivot[1]), float(pivot[2])]
 
-        else :
-            item.position = valid_item_position
+            # fix point float prob
+            if self.fix_point == True:
+                for _ in range(3):
+                    # fix height
+                    y = self.checkHeight([x, x + float(w), y, y + float(h), z, z + float(d)])
+                    # fix width
+                    x = self.checkWidth([x, x + float(w), y, y + float(h), z, z + float(d)])
+                    # fix depth
+                    z = self.checkDepth([x, x + float(w), y, y + float(h), z, z + float(d)])
 
-        return fit
+                candidate_pos = [
+                    set2Decimal(x, self.number_of_decimals),
+                    set2Decimal(y, self.number_of_decimals),
+                    set2Decimal(z, self.number_of_decimals),
+                ]
+                item.position = candidate_pos
+                if (
+                    self.width < candidate_pos[0] + dimension[0] or
+                    self.height < candidate_pos[1] + dimension[1] or
+                    self.depth < candidate_pos[2] + dimension[2] or
+                    any(intersect(current_item_in_bin, item) for current_item_in_bin in self.items)
+                ):
+                    item.position = pivot
+                    continue
+                [x, y, z] = [float(candidate_pos[0]), float(candidate_pos[1]), float(candidate_pos[2])]
+
+            if not self._checkStackable(item, x, y, z, float(w), float(h), float(d)):
+                item.position = pivot
+                continue
+
+            # check stability on item
+            # rule :
+            # 1. Define a support ratio, if the ratio below the support surface does not exceed this ratio, compare the second rule.
+            # 2. If there is no support under any vertices of the bottom of the item, then fit = False.
+            if self.fix_point == True and self.check_stable == True:
+                eps = 1e-9
+                # Cal the surface area of item.
+                item_area_lower = float(w) * float(h)
+                # Cal the surface area of the underlying support.
+                support_area_upper = 0.0
+                for fit_box in self.fit_items:
+                    # Verify that the lower support surface area is greater than the upper support surface area * support_surface_ratio.
+                    if abs(z - float(fit_box[5])) <= eps:
+                        ox = max(0.0, min(x + float(w), float(fit_box[1])) - max(x, float(fit_box[0])))
+                        oy = max(0.0, min(y + float(h), float(fit_box[3])) - max(y, float(fit_box[2])))
+                        support_area_upper += ox * oy
+
+                # If not , get four vertices of the bottom of the item.
+                if item_area_lower > 0 and (support_area_upper / item_area_lower) + eps < self.support_surface_ratio:
+                    four_vertices = [[x, y], [x + float(w), y], [x, y + float(h)], [x + float(w), y + float(h)]]
+                    # If any vertices is not supported, try next rotation.
+                    c = [False, False, False, False]
+                    for fit_box in self.fit_items:
+                        if abs(z - float(fit_box[5])) <= eps:
+                            for jdx, vertex in enumerate(four_vertices):
+                                if (float(fit_box[0]) - eps <= vertex[0] <= float(fit_box[1]) + eps) and (
+                                    float(fit_box[2]) - eps <= vertex[1] <= float(fit_box[3]) + eps
+                                ):
+                                    c[jdx] = True
+                    if False in c:
+                        item.position = pivot
+                        continue
+
+            if self.fix_point == True:
+                self.fit_items = np.append(
+                    self.fit_items,
+                    np.array([[x, x + float(w), y, y + float(h), z, z + float(d)]], dtype=float),
+                    axis=0,
+                )
+                item.position = candidate_pos
+
+            self.items.append(copy.deepcopy(item))
+            return True
+
+        item.position = valid_item_position
+        return False
+
+
+    def _findLowestGap(self, intervals, item_span, current_pos):
+        '''Find the lowest non-overlapping coordinate along an axis up to current_pos.'''
+        eps = 1e-9
+        intervals.sort(key=lambda iv: (iv[0], iv[1]))
+        max_end = 0.0
+        for start, end in intervals:
+            if max_end > current_pos + eps:
+                break
+            if start - max_end >= item_span - eps:
+                return max_end
+            if end > max_end:
+                max_end = end
+        return current_pos
 
 
     def checkDepth(self,unfix_point):
         ''' fix item position z '''
-        z_ = [[0,0],[float(self.depth),float(self.depth)]]
+        eps = 1e-9
+        z_ = [[0.0, 0.0], [float(self.depth), float(self.depth)]]
         for j in self.fit_items:
-            # creat x set
-            x_bottom = set([i for i in range(int(j[0]),int(j[1]))])
-            x_top = set([i for i in range(int(unfix_point[0]),int(unfix_point[1]))])
-            # creat y set
-            y_bottom = set([i for i in range(int(j[2]),int(j[3]))])
-            y_top = set([i for i in range(int(unfix_point[2]),int(unfix_point[3]))])
-            # find intersection on x set and y set.
-            if len(x_bottom & x_top) != 0 and len(y_bottom & y_top) != 0 :
-                z_.append([float(j[4]),float(j[5])])
-        top_depth = unfix_point[5] - unfix_point[4]
-        # find diff set on z_.
-        z_ = sorted(z_, key = lambda z_ : z_[1])
-        for j in range(len(z_)-1):
-            if z_[j+1][0] -z_[j][1] >= top_depth:
-                return z_[j][1]
-        return unfix_point[4]
+            x_overlap = min(float(j[1]), float(unfix_point[1])) - max(float(j[0]), float(unfix_point[0]))
+            y_overlap = min(float(j[3]), float(unfix_point[3])) - max(float(j[2]), float(unfix_point[2]))
+            if x_overlap > eps and y_overlap > eps:
+                z_.append([float(j[4]), float(j[5])])
+        top_depth = float(unfix_point[5] - unfix_point[4])
+        return self._findLowestGap(z_, top_depth, float(unfix_point[4]))
 
 
     def checkWidth(self,unfix_point):
-        ''' fix item position x ''' 
-        x_ = [[0,0],[float(self.width),float(self.width)]]
+        ''' fix item position x '''
+        eps = 1e-9
+        x_ = [[0.0, 0.0], [float(self.width), float(self.width)]]
         for j in self.fit_items:
-            # creat z set
-            z_bottom = set([i for i in range(int(j[4]),int(j[5]))])
-            z_top = set([i for i in range(int(unfix_point[4]),int(unfix_point[5]))])
-            # creat y set
-            y_bottom = set([i for i in range(int(j[2]),int(j[3]))])
-            y_top = set([i for i in range(int(unfix_point[2]),int(unfix_point[3]))])
-            # find intersection on z set and y set.
-            if len(z_bottom & z_top) != 0 and len(y_bottom & y_top) != 0 :
-                x_.append([float(j[0]),float(j[1])])
-        top_width = unfix_point[1] - unfix_point[0]
-        # find diff set on x_bottom and x_top.
-        x_ = sorted(x_,key = lambda x_ : x_[1])
-        for j in range(len(x_)-1):
-            if x_[j+1][0] -x_[j][1] >= top_width:
-                return x_[j][1]
-        return unfix_point[0]
-    
+            z_overlap = min(float(j[5]), float(unfix_point[5])) - max(float(j[4]), float(unfix_point[4]))
+            y_overlap = min(float(j[3]), float(unfix_point[3])) - max(float(j[2]), float(unfix_point[2]))
+            if z_overlap > eps and y_overlap > eps:
+                x_.append([float(j[0]), float(j[1])])
+        top_width = float(unfix_point[1] - unfix_point[0])
+        return self._findLowestGap(x_, top_width, float(unfix_point[0]))
+
 
     def checkHeight(self,unfix_point):
         '''fix item position y '''
-        y_ = [[0,0],[float(self.height),float(self.height)]]
+        eps = 1e-9
+        y_ = [[0.0, 0.0], [float(self.height), float(self.height)]]
         for j in self.fit_items:
-            # creat x set
-            x_bottom = set([i for i in range(int(j[0]),int(j[1]))])
-            x_top = set([i for i in range(int(unfix_point[0]),int(unfix_point[1]))])
-            # creat z set
-            z_bottom = set([i for i in range(int(j[4]),int(j[5]))])
-            z_top = set([i for i in range(int(unfix_point[4]),int(unfix_point[5]))])
-            # find intersection on x set and z set.
-            if len(x_bottom & x_top) != 0 and len(z_bottom & z_top) != 0 :
-                y_.append([float(j[2]),float(j[3])])
-        top_height = unfix_point[3] - unfix_point[2]
-        # find diff set on y_bottom and y_top.
-        y_ = sorted(y_,key = lambda y_ : y_[1])
-        for j in range(len(y_)-1):
-            if y_[j+1][0] -y_[j][1] >= top_height:
-                return y_[j][1]
+            x_overlap = min(float(j[1]), float(unfix_point[1])) - max(float(j[0]), float(unfix_point[0]))
+            z_overlap = min(float(j[5]), float(unfix_point[5])) - max(float(j[4]), float(unfix_point[4]))
+            if x_overlap > eps and z_overlap > eps:
+                y_.append([float(j[2]), float(j[3])])
+        top_height = float(unfix_point[3] - unfix_point[2])
+        return self._findLowestGap(y_, top_height, float(unfix_point[2]))
 
-        return unfix_point[2]
+
+    def addObstacle(self, partno, WHD, position, color='#000000', stackable=False):
+        '''Register a fixed-position obstacle (e.g. walkway or pillar) inside the bin.'''
+        w, h, d = [float(v) for v in WHD]
+        x, y, z = [float(v) for v in position]
+        if (
+            w <= 0 or h <= 0 or d <= 0 or
+            x < 0 or y < 0 or z < 0 or
+            x + w > float(self.width) or
+            y + h > float(self.height) or
+            z + d > float(self.depth)
+        ):
+            raise ValueError('Obstacle position and dimensions must fit within the bin bounds.')
+
+        obs = Item(
+            partno=partno,
+            name='obstacle',
+            typeof='cube',
+            WHD=WHD,
+            weight=0,
+            level=0,
+            loadbear=0,
+            updown=False,
+            color=color,
+            stackable=stackable,
+        )
+        obs.position = list(position)
+        self.obstacles.append(obs)
+        return obs
+
+
+    def putObstacle(self, obstacle):
+        '''Place a pre-configured obstacle into the bin at its fixed coordinates.'''
+        obs = copy.deepcopy(obstacle)
+        obs.formatNumbers(self.number_of_decimals)
+        obs.position = [set2Decimal(p, self.number_of_decimals) for p in obs.position]
+        self.items.append(obs)
+        ox, oy, oz = [float(p) for p in obs.position]
+        ow, oh, od = [float(v) for v in obs.getDimension()]
+        self.fit_items = np.append(
+            self.fit_items,
+            np.array([[ox, ox + ow, oy, oy + oh, oz, oz + od]], dtype=float),
+            axis=0,
+        )
 
 
     def addCorner(self):
         '''add container coner '''
         if self.corner != 0 :
-            corner = set2Decimal(self.corner)
+            corner = set2Decimal(self.corner, self.number_of_decimals)
             corner_list = []
             for i in range(8):
                 a = Item(
@@ -317,6 +391,7 @@ class Bin:
                     loadbear=0, 
                     updown=True, 
                     color='#000000')
+                a.formatNumbers(self.number_of_decimals)
 
                 corner_list.append(a)
             return corner_list
@@ -324,24 +399,23 @@ class Bin:
 
     def putCorner(self,info,item):
         '''put coner in bin '''
-        fit = False
-        x = set2Decimal(self.width - self.corner)
-        y = set2Decimal(self.height - self.corner)
-        z = set2Decimal(self.depth - self.corner)
+        x = set2Decimal(self.width - self.corner, self.number_of_decimals)
+        y = set2Decimal(self.height - self.corner, self.number_of_decimals)
+        z = set2Decimal(self.depth - self.corner, self.number_of_decimals)
         pos = [[0,0,0],[0,0,z],[0,y,z],[0,y,0],[x,y,0],[x,0,0],[x,0,z],[x,y,z]]
         item.position = pos[info]
         self.items.append(item)
 
         corner = [float(item.position[0]),float(item.position[0])+float(self.corner),float(item.position[1]),float(item.position[1])+float(self.corner),float(item.position[2]),float(item.position[2])+float(self.corner)]
 
-        self.fit_items = np.append(self.fit_items,np.array([corner]),axis=0)
+        self.fit_items = np.append(self.fit_items,np.array([corner], dtype=float),axis=0)
         return
 
 
     def clearBin(self):
         ''' clear item which in bin '''
         self.items = []
-        self.fit_items = np.array([[0,self.width,0,self.height,0,0]])
+        self.fit_items = np.array([[0, float(self.width), 0, float(self.height), 0, 0]], dtype=float)
         return
 
 
@@ -375,18 +449,26 @@ class Packer:
         bin.fix_point = fix_point
         bin.check_stable = check_stable
         bin.support_surface_ratio = support_surface_ratio
+        item.position = [set2Decimal(0, bin.number_of_decimals)] * 3
+        item.rotation_type = 0
 
-        # first put item on (0,0,0) , if corner exist ,first add corner in box. 
-        if bin.corner != 0 and not bin.items:
-            corner_lst = bin.addCorner()
-            for i in range(len(corner_lst)) :
-                bin.putCorner(i,corner_lst[i])
+        # first put corners and pre-configured obstacles into bin if bin is currently empty
+        if not bin.items:
+            if bin.corner != 0:
+                corner_lst = bin.addCorner()
+                for i in range(len(corner_lst)):
+                    bin.putCorner(i, corner_lst[i])
 
-        elif not bin.items:
-            response = bin.putItem(item, item.position)
+            for obs in bin.obstacles:
+                bin.putObstacle(obs)
 
-            if not response:
-                bin.unfitted_items.append(item)
+            if not bin.items:
+                response = bin.putItem(item, item.position)
+                if not response:
+                    bin.unfitted_items.append(item)
+                return
+
+        if bin.putItem(item, list(item.position)):
             return
 
         for axis in range(0, 3):
@@ -410,31 +492,49 @@ class Packer:
             bin.unfitted_items.append(item)
 
 
-    def sortBinding(self,bin):
+    def sortBinding(self,bin=None):
         ''' sorted by binding '''
-        b,front,back = [],[],[]
-        for i in range(len(self.binding)):
-            b.append([]) 
-            for item in self.items:
-                if item.name in self.binding[i]:
-                    b[i].append(item)
-                elif item.name not in self.binding:
-                    if len(b[0]) == 0 and item not in front:
-                        front.append(item)
-                    elif item not in back and item not in front:
-                        back.append(item)
+        if not self.binding:
+            return
 
-        min_c = min([len(i) for i in b])
-        
-        sort_bind =[]
-        for i in range(min_c):
-            for j in range(len(b)):
-                sort_bind.append(b[j][i])
-        
-        for i in b:
-            for j in i:
-                if j not in sort_bind:
-                    self.unfit_items.append(j)
+        if all(isinstance(entry, str) for entry in self.binding):
+            groups = [tuple(self.binding)]
+        else:
+            groups = [tuple(entry) for entry in self.binding if len(entry) > 0]
+
+        if not groups:
+            return
+
+        bound_names = {name for group in groups for name in group}
+        front, back = [], []
+        seen_bound = False
+        for item in self.items:
+            if item.name in bound_names:
+                seen_bound = True
+            elif not seen_bound:
+                front.append(item)
+            else:
+                back.append(item)
+
+        sort_bind = []
+        used_ids = set()
+        for group in groups:
+            buckets = []
+            for name in group:
+                buckets.append([
+                    item for item in self.items
+                    if item.name == name and id(item) not in used_ids
+                ])
+            min_c = min(len(bucket) for bucket in buckets) if buckets else 0
+            for idx in range(min_c):
+                for bucket in buckets:
+                    chosen = bucket[idx]
+                    sort_bind.append(chosen)
+                    used_ids.add(id(chosen))
+
+        for item in self.items:
+            if item.name in bound_names and id(item) not in used_ids:
+                self.unfit_items.append(item)
 
         self.items = front + sort_bind + back
         return
@@ -463,83 +563,56 @@ class Packer:
         ''' 
         Deviation Of Cargo gravity distribution
         ''' 
-        w = int(bin.width)
-        h = int(bin.height)
-        d = int(bin.depth)
+        if not bin.items:
+            return [0, 0, 0, 0]
 
-        area1 = [set(range(0,w//2+1)),set(range(0,h//2+1)),0]
-        area2 = [set(range(w//2+1,w+1)),set(range(0,h//2+1)),0]
-        area3 = [set(range(0,w//2+1)),set(range(h//2+1,h+1)),0]
-        area4 = [set(range(w//2+1,w+1)),set(range(h//2+1,h+1)),0]
-        area = [area1,area2,area3,area4]
+        w = float(bin.width)
+        h = float(bin.height)
+        mid_x = w / 2.0
+        mid_y = h / 2.0
+        quadrants = [
+            (0.0, mid_x, 0.0, mid_y),
+            (mid_x, w, 0.0, mid_y),
+            (0.0, mid_x, mid_y, h),
+            (mid_x, w, mid_y, h),
+        ]
+        weights = [0.0, 0.0, 0.0, 0.0]
 
-        for i in bin.items:
+        for item in bin.items:
+            item_weight = float(item.weight)
+            if item_weight == 0.0:
+                continue
+            dim = item.getDimension()
+            iw, ih = float(dim[0]), float(dim[1])
+            item_area = iw * ih
+            if item_area <= 0.0:
+                continue
+            x0 = float(item.position[0])
+            y0 = float(item.position[1])
+            x1 = x0 + iw
+            y1 = y0 + ih
+            for q_idx, (qx0, qx1, qy0, qy1) in enumerate(quadrants):
+                ox = max(0.0, min(x1, qx1) - max(x0, qx0))
+                oy = max(0.0, min(y1, qy1) - max(y0, qy0))
+                if ox > 0.0 and oy > 0.0:
+                    weights[q_idx] += (ox * oy / item_area) * item_weight
 
-            x_st = int(i.position[0])
-            y_st = int(i.position[1])
-            if i.rotation_type == 0:
-                x_ed = int(i.position[0] + i.width)
-                y_ed = int(i.position[1] + i.height)
-            elif i.rotation_type == 1:
-                x_ed = int(i.position[0] + i.height)
-                y_ed = int(i.position[1] + i.width)
-            elif i.rotation_type == 2:
-                x_ed = int(i.position[0] + i.height)
-                y_ed = int(i.position[1] + i.depth)
-            elif i.rotation_type == 3:
-                x_ed = int(i.position[0] + i.depth)
-                y_ed = int(i.position[1] + i.height)
-            elif i.rotation_type == 4:
-                x_ed = int(i.position[0] + i.depth)
-                y_ed = int(i.position[1] + i.width)
-            elif i.rotation_type == 5:
-                x_ed = int(i.position[0] + i.width)
-                y_ed = int(i.position[1] + i.depth)
+        total_weight = sum(weights)
+        if total_weight == 0.0:
+            return [0, 0, 0, 0]
 
-            x_set = set(range(x_st,int(x_ed)+1))
-            y_set = set(range(y_st,y_ed+1))
+        return [round(val / total_weight * 100, 2) for val in weights]
 
-            # cal gravity distribution
-            for j in range(len(area)):
-                if x_set.issubset(area[j][0]) and y_set.issubset(area[j][1]) : 
-                    area[j][2] += int(i.weight)
-                    break
-                # include x and !include y
-                elif x_set.issubset(area[j][0]) == True and y_set.issubset(area[j][1]) == False and len(y_set & area[j][1]) != 0 : 
-                    y = len(y_set & area[j][1]) / (y_ed - y_st) * int(i.weight)
-                    area[j][2] += y
-                    if j >= 2 :
-                        area[j-2][2] += (int(i.weight) - x)
-                    else :
-                        area[j+2][2] += (int(i.weight) - y)
-                    break
-                # include y and !include x
-                elif x_set.issubset(area[j][0]) == False and y_set.issubset(area[j][1]) == True and len(x_set & area[j][0]) != 0 : 
-                    x = len(x_set & area[j][0]) / (x_ed - x_st) * int(i.weight)
-                    area[j][2] += x
-                    if j >= 2 :
-                        area[j-2][2] += (int(i.weight) - x)
-                    else :
-                        area[j+2][2] += (int(i.weight) - x)
-                    break
-                # !include x and !include y
-                elif x_set.issubset(area[j][0])== False and y_set.issubset(area[j][1]) == False and len(y_set & area[j][1]) != 0  and len(x_set & area[j][0]) != 0 :
-                    all = (y_ed - y_st) * (x_ed - x_st)
-                    y = len(y_set & area[0][1])
-                    y_2 = y_ed - y_st - y
-                    x = len(x_set & area[0][0])
-                    x_2 = x_ed - x_st - x
-                    area[0][2] += x * y / all * int(i.weight)
-                    area[1][2] += x_2 * y / all * int(i.weight)
-                    area[2][2] += x * y_2 / all * int(i.weight)
-                    area[3][2] += x_2 * y_2 / all * int(i.weight)
-                    break
-            
-        r = [area[0][2],area[1][2],area[2][2],area[3][2]]
-        result = []
-        for i in r :
-            result.append(round(i / sum(r) * 100,2))
-        return result
+
+    def _sortItems(self, bigger_first):
+        '''Sort items by priority level (asc), loadbear (desc), and volume.'''
+        self.items.sort(
+            key=lambda item: (
+                item.level,
+                -float(item.loadbear),
+                -float(item.getVolume()) if bigger_first else float(item.getVolume()),
+            )
+        )
 
 
     def pack(self, bigger_first=False,distribute_items=True,fix_point=True,check_stable=True,support_surface_ratio=0.75,binding=[],number_of_decimals=DEFAULT_NUMBER_OF_DECIMALS):
@@ -554,14 +627,11 @@ class Packer:
         self.binding = binding
         # Bin : sorted by volumn
         self.bins.sort(key=lambda bin: bin.getVolume(), reverse=bigger_first)
-        # Item : sorted by volumn -> sorted by loadbear -> sorted by level -> binding
-        self.items.sort(key=lambda item: item.getVolume(), reverse=bigger_first)
-        # self.items.sort(key=lambda item: item.getMaxArea(), reverse=bigger_first)
-        self.items.sort(key=lambda item: item.loadbear, reverse=True)
-        self.items.sort(key=lambda item: item.level, reverse=False)
+        # Item : sorted by level (asc) -> loadbear (desc) -> volume -> binding
+        self._sortItems(bigger_first)
         # sorted by binding
         if binding != []:
-            self.sortBinding(bin)
+            self.sortBinding()
 
         for idx,bin in enumerate(self.bins):
             # pack item to bin
@@ -570,13 +640,10 @@ class Packer:
 
             if binding != []:
                 # resorted
-                self.items.sort(key=lambda item: item.getVolume(), reverse=bigger_first)
-                self.items.sort(key=lambda item: item.loadbear, reverse=True)
-                self.items.sort(key=lambda item: item.level, reverse=False)
+                self._sortItems(bigger_first)
                 # clear bin
-                bin.items = []
-                bin.unfitted_items = self.unfit_items
-                bin.fit_items = np.array([[0,bin.width,0,bin.height,0,0]])
+                bin.clearBin()
+                bin.unfitted_items = list(self.unfit_items)
                 # repacking
                 for item in self.items:
                     self.pack2Bin(bin, item,fix_point,check_stable,support_surface_ratio)
@@ -598,9 +665,157 @@ class Packer:
         if self.items != []:
             self.unfit_items = copy.deepcopy(self.items)
             self.items = []
-        # for item in self.items.copy():
-        #     if item in bin.unfitted_items:
-        #         self.items.remove(item)
+
+
+    def findSmallestBin(
+        self,
+        partno='smallest_bin',
+        max_weight=None,
+        corner=0,
+        put_type=1,
+        bigger_first=True,
+        fix_point=True,
+        check_stable=True,
+        support_surface_ratio=0.75,
+        binding=[],
+        number_of_decimals=DEFAULT_NUMBER_OF_DECIMALS,
+    ):
+        '''Find the smallest bin that fits all items in self.items.'''
+        if not self.items:
+            raise ValueError('No items added to packer.')
+
+        def _pack_copy(candidate_bin):
+            trial_packer = Packer()
+            trial_bin = Bin(
+                candidate_bin.partno,
+                (candidate_bin.width, candidate_bin.height, candidate_bin.depth),
+                candidate_bin.max_weight,
+                corner=candidate_bin.corner,
+                put_type=candidate_bin.put_type,
+            )
+            for obs in candidate_bin.obstacles:
+                trial_bin.obstacles.append(copy.deepcopy(obs))
+            trial_packer.addBin(trial_bin)
+            for it in self.items:
+                trial_packer.addItem(copy.deepcopy(it))
+            trial_packer.pack(
+                bigger_first=bigger_first,
+                distribute_items=True,
+                fix_point=fix_point,
+                check_stable=check_stable,
+                support_surface_ratio=support_surface_ratio,
+                binding=binding,
+                number_of_decimals=number_of_decimals,
+            )
+            packed = trial_packer.bins[0]
+            if len(packed.unfitted_items) == 0 and len(trial_packer.unfit_items) == 0:
+                return packed
+            return None
+
+        if self.bins:
+            candidates = sorted(
+                self.bins,
+                key=lambda b: float(b.width) * float(b.height) * float(b.depth),
+            )
+            for candidate in candidates:
+                packed = _pack_copy(candidate)
+                if packed is not None:
+                    self.bins = [packed]
+                    return packed
+            return None
+
+        if max_weight is None:
+            max_weight = sum(float(it.weight) for it in self.items) + 1
+
+        step = 10 ** (-number_of_decimals) if number_of_decimals > 0 else 1.0
+        max_item_dim = max(
+            max(float(it.width), float(it.height), float(it.depth))
+            for it in self.items
+        )
+        total_vol = sum(
+            float(it.width) * float(it.height) * float(it.depth)
+            for it in self.items
+        )
+        lo_side = max(max_item_dim, total_vol ** (1.0 / 3.0))
+        hi_side = sum(
+            max(float(it.width), float(it.height), float(it.depth))
+            for it in self.items
+        ) + 2.0 * float(corner)
+        if hi_side < lo_side:
+            hi_side = lo_side
+
+        def _to_units(val, round_up=False):
+            q = val / step
+            return int(math.ceil(q - 1e-9)) if round_up else int(math.floor(q + 1e-9))
+
+        def _from_units(u):
+            return set2Decimal(u * step, number_of_decimals)
+
+        def _try_box(w_val, h_val, d_val):
+            candidate = Bin(
+                partno,
+                (w_val, h_val, d_val),
+                max_weight,
+                corner=corner,
+                put_type=put_type,
+            )
+            return _pack_copy(candidate)
+
+        lo_u = max(1, _to_units(lo_side, round_up=False))
+        hi_u = max(lo_u, _to_units(hi_side, round_up=True))
+
+        best_bin = _try_box(_from_units(hi_u), _from_units(hi_u), _from_units(hi_u))
+        if best_bin is None:
+            return None
+
+        l_u, r_u = lo_u, hi_u
+        while l_u <= r_u:
+            mid_u = (l_u + r_u) // 2
+            side = _from_units(mid_u)
+            res = _try_box(side, side, side)
+            if res is not None:
+                best_bin = res
+                r_u = mid_u - 1
+            else:
+                l_u = mid_u + 1
+
+        if best_bin.items:
+            occ = [0.0, 0.0, 0.0]
+            for it in best_bin.items:
+                dim = it.getDimension()
+                for ax in range(3):
+                    occ[ax] = max(occ[ax], float(it.position[ax]) + float(dim[ax]))
+            occ_dims = [_from_units(_to_units(v, round_up=True)) for v in occ]
+            if all(float(v) > 0 for v in occ_dims):
+                tight_res = _try_box(*occ_dims)
+                if tight_res is not None and float(tight_res.getVolume()) <= float(best_bin.getVolume()):
+                    best_bin = tight_res
+
+        dims = [best_bin.width, best_bin.height, best_bin.depth]
+        min_item_span = min(
+            min(float(it.width), float(it.height), float(it.depth))
+            for it in self.items
+        )
+        min_axis_bound = max(min_item_span, 2.0 * float(corner)) if float(corner) > 0 else min_item_span
+        min_axis_u = max(1, _to_units(min_axis_bound, round_up=False))
+
+        for ax in sorted(range(3), key=lambda k: float(dims[k]), reverse=True):
+            l_u = min_axis_u
+            r_u = _to_units(float(dims[ax]), round_up=False)
+            while l_u <= r_u:
+                mid_u = (l_u + r_u) // 2
+                trial_dims = list(dims)
+                trial_dims[ax] = _from_units(mid_u)
+                res = _try_box(*trial_dims)
+                if res is not None:
+                    best_bin = res
+                    dims[ax] = trial_dims[ax]
+                    r_u = mid_u - 1
+                else:
+                    l_u = mid_u + 1
+
+        self.bins = [best_bin]
+        return best_bin
 
 
 

@@ -12,7 +12,7 @@ Check stability on item - first rule
 # init packing function
 packer = Packer()
 #  init bin 
-box = Bin('example5', (5, 4, 3), 100,0,0)
+box = Bin('example5', (5, 4, 3), 100,0,1)
 #  add item
 # Item('item partno', (W,H,D), Weight, Packing Priority level, load bear, Upside down or not , 'item color')
 packer.addBin(box)

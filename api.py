@@ -1,5 +1,5 @@
 
-import flask, json, random
+import os, flask, json, random
 from py3dbp import Packer, Bin, Item
 from flask_cors import cross_origin
 
@@ -7,7 +7,8 @@ from flask_cors import cross_origin
 app = flask.Flask(__name__)
 
 # load data
-with open('widadvance.json',encoding='utf-8') as f:
+_DATA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'widadvance.json')
+with open(_DATA_PATH, encoding='utf-8') as f:
     alldata = json.load(f)
 
 # a simple page that says hello
@@ -50,95 +51,97 @@ def mkResultAPI():
     '''
     res = {"Success": False}
     if flask.request.method == "POST":
-        q= eval(flask.request.data.decode('utf-8'))
-        if 'box' in q.keys() and 'item' in q.keys() and 'binding' in q.keys():
-            try :
-                packer,box,binding = getBoxAndItem(q)
-            except :
+        q = flask.request.get_json(force=True, silent=True)
+        if q is None and flask.request.data:
+            try:
+                q = json.loads(flask.request.data.decode('utf-8'))
+            except (ValueError, UnicodeDecodeError):
+                q = None
+        if not isinstance(q, dict):
+            res['Reason'] = 'invalid json'
+            return res
+
+        if 'box' in q and 'item' in q:
+            try:
+                packer, box, binding = getBoxAndItem(q)
+            except Exception:
                 res["Reason"] = "input data err"
                 return res
-            try :
+            try:
                 # calculate packing
-                packer.pack(bigger_first=True,distribute_items=False,fix_point=True,binding=binding,
-                number_of_decimals=0)
+                packer.pack(
+                    bigger_first=q.get('bigger_first', True),
+                    distribute_items=q.get('distribute_items', False),
+                    fix_point=q.get('fix_point', True),
+                    check_stable=q.get('check_stable', True),
+                    support_surface_ratio=q.get('support_surface_ratio', 0.75),
+                    binding=binding,
+                    number_of_decimals=q.get('number_of_decimals', 0),
+                )
                 box = packer.bins[0]
                 # make box dict
                 box_r = makeDictBox(box)
                 # make item dict
-                fitItem,unfitItem = [],[]
+                fitItem, unfitItem = [], []
                 for item in box.items:
-                    fitItem.append(makeDictItem(item))
-                
-                for item in box.unfitted_items:
-                    unfitItem.append(makeDictItem(item))
+                    fitItem.append(makeDictItem(item, fitted=True))
 
-                # for unfitem in box
+                for item in box.unfitted_items:
+                    unfitItem.append(makeDictItem(item, fitted=False))
+
                 # make response
                 res["Success"] = True
                 res["data"] = {
-                    "box" : box_r,
-                    "fitItem" : fitItem,
-                    "unfitItem": unfitItem
+                    "box": box_r,
+                    "fitItem": fitItem,
+                    "unfitItem": unfitItem,
                 }
-                # print(len(res["data"]["unfitItem"]))
                 return res
-            except Exception as e:
+            except Exception:
                 res['Reason'] = 'cal packing err'
                 return res
-        else :
+        else:
             res['Reason'] = 'box or item not in input data'
             return res
-    else :
+    else:
         res['Reason'] = 'method not POST'
         return res
 
 
 def makeDictBox(box):
-    position = (int(box.width)/2,int(box.height)/2,int(box.depth)/2)
+    bw, bh, bd = float(box.width), float(box.height), float(box.depth)
+    position = [bw / 2.0, bh / 2.0, bd / 2.0]
     r = {
-            "partNumber" : box.partno,
-            "position" : position,
-            "WHD" : (int(box.width),int(box.height),int(box.depth)),
-            "weight" : int(box.max_weight),
-            "gravity" : box.gravity
-        }
+        "partNumber": box.partno,
+        "position": position,
+        "WHD": [bw, bh, bd],
+        "weight": float(box.max_weight),
+        "gravity": box.gravity,
+    }
     return [r]
 
 
-def makeDictItem(item):
-    ''' '''
+def makeDictItem(item, fitted=True):
+    '''Convert packed or unfitted item to API response dictionary.'''
+    dim = [float(v) for v in item.getDimension()]
+    if fitted:
+        origin = [float(item.position[0]), float(item.position[1]), float(item.position[2])]
+        pos = [origin[0] + dim[0] / 2.0, origin[1] + dim[1] / 2.0, origin[2] + dim[2] / 2.0]
+    else:
+        origin = [0.0, 0.0, 0.0]
+        pos = [0.0, 0.0, 0.0]
 
-    if item.rotation_type == 0:
-        pos = (int(item.position[0]) + int(item.width)//2,int(item.position[1])+ int(item.height)//2,int(item.position[2])+ int(item.depth)//2)
-        whd = (int(item.width),int(item.height),int(item.depth))
-    elif item.rotation_type == 1:
-        pos = (int(item.position[0])+ int(item.height)//2,int(item.position[1]) + int(item.width)//2,int(item.position[2])+ int(item.depth)//2)
-        whd = (int(item.height),int(item.width),int(item.depth))
-    elif item.rotation_type == 2:
-        pos = (int(item.position[0])+ int(item.height)//2,int(item.position[1])+ int(item.depth)//2,int(item.position[2]) + int(item.width)//2)
-        whd = (int(item.height),int(item.depth),int(item.width))
-    elif item.rotation_type == 3:
-        pos = (int(item.position[0])+ int(item.depth)//2,int(item.position[1])+ int(item.height)//2,int(item.position[2]) + int(item.width)//2)
-        whd = (int(item.depth),int(item.height),int(item.width))
-    elif item.rotation_type == 4:
-        pos = (int(item.position[0])+ int(item.depth)//2,int(item.position[1]) + int(item.width)//2,int(item.position[2])+ int(item.height)//2)
-        whd = (int(item.depth),int(item.width),int(item.height))
-    elif item.rotation_type == 5:
-        pos = (int(item.position[0]) + int(item.width)//2,int(item.position[1])+ int(item.depth)//2,int(item.position[2])+ int(item.height)//2)
-        whd = (int(item.width),int(item.depth),int(item.height))
-    
-    r = {
-        "partNumber" : item.partno,
-        "name" : item.name,
-        "type" : item.typeof,
-        "color" : item.color,
-        "position" : pos,
-        "rotationType" : item.rotation_type,
-        "WHD" : whd,
-        "weight" : int(item.weight)
+    return {
+        "partNumber": item.partno,
+        "name": item.name,
+        "type": item.typeof,
+        "color": item.color,
+        "position": pos,
+        "originPosition": origin,
+        "rotationType": item.rotation_type,
+        "WHD": dim,
+        "weight": float(item.weight),
     }
-
-    return r
 
 
 def getBoxAndItem(data):
@@ -147,45 +150,42 @@ def getBoxAndItem(data):
     packer = Packer()
     # get bin data
     box_data = data["box"][0]
+    open_top = box_data.get('openTop', [1])
+    if isinstance(open_top, (list, tuple)):
+        put_type = open_top[0] if len(open_top) > 0 else 1
+    else:
+        put_type = open_top
     box = Bin(
         partno=box_data['name'],
         WHD=box_data['WHD'],
         max_weight=box_data['weight'],
-        corner=box_data['coner'],
-        put_type=box_data['openTop'][0]
-        )
+        corner=box_data.get('corner', box_data.get('coner', 0)),
+        put_type=put_type,
+    )
     packer.addBin(box)
-    # get item data  TODO
+    # get item data
     item_data = data["item"]
-    color_dict = {
-        1:'red',
-        2:'yellow',
-        3:'blue',
-        4:'green',
-        5:'purple',
-        6:'brown',
-        7:'orange'
-    }
-    for i in item_data :
-        for j in range(i['count']) :
+    for i in item_data:
+        for j in range(i['count']):
             packer.addItem(Item(
-            partno = i['name']+'-{}'.format(str(j+1)),
-            name = i['name'],
-            typeof = 'cylinder' if i['type'] == 2 else 'cube',
-            WHD = i['WHD'], 
-            weight = i['weight'],
-            level = 1 if i['level'] == 1 else 2,
-            loadbear = i['loadbear'],
-            updown = bool(i['updown']),
-            color = randColor(i['color']))
-        )
-    binding_data = data['binding']
+                partno=i['name'] + '-{}'.format(str(j + 1)),
+                name=i['name'],
+                typeof='cylinder' if i['type'] in (2, 'cylinder') else 'cube',
+                WHD=i['WHD'],
+                weight=i['weight'],
+                level=i['level'],
+                loadbear=i['loadbear'],
+                updown=bool(i['updown']),
+                color=randColor(i['color']),
+                stackable=bool(i.get('stackable', True)),
+            ))
+    binding_data = data.get('binding', [])
     binding = []
     if len(binding_data) != 0:
-        for i in binding_data :
+        for i in binding_data:
             binding.append(tuple(i))
 
-    return packer,box,binding
+    return packer, box, binding
 
 
 def randColor(s):

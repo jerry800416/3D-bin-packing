@@ -31,5 +31,7 @@ def getLimitNumberOfDecimals(number_of_decimals):
 
 def set2Decimal(value, number_of_decimals=0):
     number_of_decimals = getLimitNumberOfDecimals(number_of_decimals)
+    if not isinstance(value, Decimal):
+        value = Decimal(str(value))
 
-    return Decimal(value).quantize(number_of_decimals)
+    return value.quantize(number_of_decimals)

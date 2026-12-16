@@ -61,7 +61,7 @@
     * `print("gravity distribution : ",bin.gravity) ` Divide the bin into four equal parts, and calculate the weight ratio of the equal parts. Ideally, the weight ratio of each equal part tends to be close.
 
 9. **Add the order of placing items :**
-    * `put_type = 0 or 1 (0 : general & 1 : open top)` Added the order of placing items. There are two placement methods. Set the bin to open top or general, and the returned results are sorted according to this method.
+    * `put_type = 1 or 2 (1 : general & 2 : open top)` Added the order of placing items. There are two placement methods. Set the bin to open top or general, and the returned results are sorted according to this method.
 
 10. **Mixed cube and cylinder :** 
     * `typeof = cube or cylinder`  mixed with cube and cylinder .
@@ -95,6 +95,15 @@
 
     <img src="https://github.com/jerry800416/3dbinpacking/blob/master/img/11.jpeg" width="600"/>
 
+14. **Prevent stacking on fragile/non-stackable items (`stackable`) :**
+    * `[stackable = True/False] type bool` Set `stackable=False` on an `Item` to prevent other items from being placed directly on top of it.
+
+15. **Fixed obstacles / walking path in bin (`addObstacle`) :**
+    * `bin.addObstacle(partno, WHD, position)` Reserves a fixed space inside the bin (such as a walkway or pillar) before packing items.
+
+16. **Find the smallest bin (`findSmallestBin`) :**
+    * `packer.findSmallestBin(...)` Selects the smallest candidate bin (when bins are added) or computes the smallest box dimensions `(W, H, D)` that fit all items.
+
 ## How to use
 
 **Init bin :** 
@@ -103,9 +112,11 @@ box1 = Bin(
     partno='Bin',         # partno / PN of item (unique value)
     WHD=(589,243,259),    # (width , height , depth)
     max_weight=28080,     # box can bear the weight
-    corner=15             # container coner
-    put_type= 1           # add the order of placing items
+    corner=15,            # container coner
+    put_type=1            # 1: general, 2: open top
 )
+# Optional: reserve a walking path or obstacle inside the bin
+# box1.addObstacle(partno='walkway', WHD=(60, 243, 259), position=(0, 0, 0))
 ```
 
 **Init item :** 
@@ -119,7 +130,8 @@ item1 = Item(
     level=1,           # priority (Item need to pack)
     loadbear=100,      # item bearing
     updown=True,       # item fall down or not
-    color='#FFFF37'    # set item color , you also can use color='red' or color='r'
+    color='#FFFF37',   # set item color , you also can use color='red' or color='r'
+    stackable=True     # True: other items can stack on top; False: non-stackable
 )
 ```
 
@@ -145,18 +157,20 @@ packer.pack(
     support_surface_ratio=0.75,        # set support surface ratio.
     number_of_decimals=0
 )
+# Or automatically find the smallest bin that fits all items:
+# smallest_bin = packer.findSmallestBin(bigger_first=True, fix_point=True, check_stable=True)
 ```
 
 **Results :**
 ```python
 packer.bins              # get bin of packer
-packer.bin[i].items      # get fitted items in bin
+packer.bins[i].items     # get fitted items in bin
 packer.unfit_items       # get unfitted items 
 ```
 
 **Painting :**
 ```python
-for b in packer :
+for b in packer.bins :
     painter = Painter(b)
     fig = painter.plotBoxAndItems(
         title=b.partno,
@@ -171,7 +185,7 @@ fig.show()
 
 #### Simple example
 ```python
-from py3dbp import Packer, Bin, Item
+from py3dbp import Packer, Bin, Item, Painter
 import time
 
 start = time.time()
@@ -201,7 +215,7 @@ packer.pack(
 )
 
 # paint the results
-for b in packer :
+for b in packer.bins :
     painter = Painter(b)
     fig = painter.plotBoxAndItems(
         title=b.partno,
@@ -245,7 +259,7 @@ fig.show()
 
 
 ## Bug
-* Make set of items funcn crash.
+* None reported open bugs pending fix.
 
 
 ## History 
@@ -254,6 +268,7 @@ fig.show()
 * 20230621 Fix issue : there can only creat one bin.
 * 20230628 Modify `Readme.md`.
 * 20230629 Fix issue : can not write anything on cube.
+* 20261217 Fix issues (#8, #11, #14, #18, #19, #35, #36, #37) and add `stackable`, `addObstacle`, and `findSmallestBin`.
 
 ## Reference
 
